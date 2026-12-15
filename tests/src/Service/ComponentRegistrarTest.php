@@ -18,6 +18,9 @@ use Derafu\TestsTwig\Fixture\Component\GreetingComponent;
 use Derafu\TestsTwig\Fixture\Component\TagComponent;
 use Derafu\TestsTwig\Fixture\Component\UnnamedComponent;
 use Derafu\TestsTwig\Fixture\ComponentsTwig;
+use Derafu\TestsTwig\Fixture\ExposedComponent;
+use Derafu\TestsTwig\Fixture\HonorificComponent;
+use Derafu\TestsTwig\Fixture\LabelledComponent;
 use Derafu\TestsTwig\Fixture\NamedComponent;
 use Derafu\Twig\Cache\CacheItemPool;
 use Derafu\Twig\Provider\ArrayComponentProvider;
@@ -180,6 +183,59 @@ final class ComponentRegistrarTest extends TestCase
             $exception = $e;
         }
         $this->assertNotNull($exception);
+    }
+
+    public function testAClassThatIsNotAComponentDoesNotHideTheComponentsAfterIt(): void
+    {
+        $html = $this->render('<twig:test-alert content="Hi" />', [stdClass::class, AlertComponent::class]);
+
+        $this->assertSame('<div class="alert alert-info">Hi</div>', trim($html));
+    }
+
+    public function testEveryMethodBeforeTheMountIsCalledAndThePropertiesAreNotVariablesByDefault(): void
+    {
+        $html = $this->render('<twig:test-honorific name="  Ana " />', [HonorificComponent::class]);
+
+        // The variable is what the tag gave, not the property of the component.
+        $this->assertSame('<p>Dr. Ana|  Ana </p>', trim($html));
+    }
+
+    public function testAComponentThatExposesItsPropertiesHasThemAsVariables(): void
+    {
+        $this->assertSame('<p>ANA</p>', trim($this->render('<twig:test-exposed name="Ana" />', [ExposedComponent::class])));
+    }
+
+    public function testAComponentIsFoundByItsClass(): void
+    {
+        $html = $this->render(
+            "{{ component('Derafu\\\\TestsTwig\\\\Fixture\\\\Component\\\\GreetingComponent', {name: 'world'}) }}",
+            [AlertComponent::class, GreetingComponent::class]
+        );
+
+        $this->assertSame('<p>Hello WORLD</p>', trim($html));
+    }
+
+    public function testTheNameThatComesFromTheClassIsTheLowercaseNameOfTheClass(): void
+    {
+        // A tag without a component of its name is still drawn with the
+        // template of that name, so the value of the class is what shows that
+        // the class is the component.
+        $this->assertSame('<b>From the class</b>', trim($this->render('<twig:labelledcomponent />', [LabelledComponent::class])));
+    }
+
+    public function testTheEntriesOfTheCacheThatAreNotAComponentAreIgnored(): void
+    {
+        $cache = new ArrayAdapter();
+        $this->render('<twig:test-alert content="Hi" />', [AlertComponent::class], $cache);
+        $item = $cache->getItem($this->key([AlertComponent::class]));
+        $config = $item->get();
+        $this->assertIsArray($config);
+        $config['broken'] = 'not a component';
+        $config[0] = ['key' => 'zero'];
+        $item->set($config);
+        $cache->save($item);
+
+        $this->assertSame('<div class="alert alert-info">Hi</div>', trim($this->render('<twig:test-alert content="Hi" />', [AlertComponent::class], $cache)));
     }
 
     public function testTheConfigurationIsReadFromTheCacheTheNextTime(): void

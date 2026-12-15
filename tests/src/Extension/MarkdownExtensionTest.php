@@ -96,6 +96,17 @@ final class MarkdownExtensionTest extends TestCase
         $this->assertStringNotContainsString('{{ name }}', $html);
     }
 
+    public function testElevenTagsOfComponentsSurviveTheMarkdown(): void
+    {
+        $tags = array_map(fn (int $i) => '<twig:block-alert content="' . $i . '" />', range(0, 10));
+
+        $html = $this->twig()->render('twig', ['md' => implode("\n\n", $tags) . "\n"]);
+
+        foreach ($tags as $tag) {
+            $this->assertStringContainsString($tag, $html);
+        }
+    }
+
     public function testTheTagsOfComponentsSurviveTheMarkdown(): void
     {
         $markdown = "Text\n\n<twig:block-alert content=\"A\" type='info' />\n\n<twig:block-alert content=\"B\" />\n";

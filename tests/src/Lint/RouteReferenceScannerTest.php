@@ -127,6 +127,23 @@ final class RouteReferenceScannerTest extends TestCase
         return array_map(fn (RouteReference $reference) => $reference->name, $references);
     }
 
+    public function testReferencesThatOnlyLookAlikeWhenTheirPartsAreJoinedAreDifferent(): void
+    {
+        $this->assertSame(['docs', 'docs'], $this->names($this->scan("{{ path('docs') }}{{ url('docs') }}")));
+        $this->assertSame(
+            ['2docs', 'docs'],
+            $this->names($this->scan("{{ path('2docs') }}" . str_repeat("\n", 11) . "{{ path('docs') }}"))
+        );
+    }
+
+    public function testTheReferencesOfABlockWrittenFirstAreFirst(): void
+    {
+        $references = $this->scan("{% block a %}{{ path('first') }}{% endblock %}\n{{ path('second') }}");
+
+        $this->assertSame([[1, 'first'], [2, 'second']], array_map(fn (RouteReference $r) => [$r->line, $r->name], $references));
+        $this->assertSame([0, 1], array_keys($references));
+    }
+
     public function testItFindsTheNameOfEachRoutingFunction(): void
     {
         $references = $this->scan(

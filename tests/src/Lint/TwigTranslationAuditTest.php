@@ -27,6 +27,7 @@ use Derafu\Twig\Node\TransNode;
 use Derafu\Twig\NodeVisitor\TranslationDefaultDomainNodeVisitor;
 use Derafu\Twig\TokenParser\TransDefaultDomainTokenParser;
 use Derafu\Twig\TokenParser\TransTokenParser;
+use Generator;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -314,6 +315,49 @@ final class TwigTranslationAuditTest extends TestCase
         $report = $this->audit(allowedTexts: ['Derafu']);
 
         $this->assertSame(['b.html.twig:1 "Hello" [text]'], $report->describe($report->untranslatedTexts));
+    }
+
+    public function testTheTextsAndTheEntriesThatAreLeftAreAListWithoutGaps(): void
+    {
+        $this->complete();
+        $this->catalogue('twig', ['Hello' => 'Hola', 'Unused' => 'Sin uso']);
+        $this->template('b.html.twig', '<p>Derafu</p><p>Hello</p>');
+
+        $report = $this->audit(allowedTexts: ['Derafu']);
+
+        $this->assertSame([0], array_keys($report->untranslatedTexts));
+        $this->assertSame([0], array_keys($report->notUsedBySources));
+    }
+
+    public function testAMissingMessageAfterADynamicOneIsReported(): void
+    {
+        $this->complete();
+        $this->template('b.html.twig', "{{ text|trans }}{{ 'Missing'|trans({}, 'twig+intl-icu') }}");
+
+        $report = $this->audit();
+
+        $this->assertSame(['b.html.twig:1 b.html.twig: {{ text|trans }}{{ \'Missing\'|trans({}, \'twig+intl-icu\') }}'], $report->describe($report->dynamicMessages));
+        $this->assertSame(['b.html.twig:1 "Missing" [twig+intl-icu]'], $report->describe($report->missingTranslations));
+    }
+
+    public function testEveryProviderIsReadAlsoWhenTheyComeWithTheSameKey(): void
+    {
+        $this->complete();
+        $first = $this->provider();
+        $empty = new class () implements TranslationResourceProviderInterface {
+            public function getDirectories(): iterable
+            {
+                return [];
+            }
+        };
+        $providers = (static function () use ($first, $empty): Generator {
+            yield from [$first];
+            yield from [$empty];
+        })();
+
+        $report = $this->audit($providers);
+
+        $this->assertSame([], $report->describe($report->missingTranslations));
     }
 
     public function testThereIsSomethingFoundIfOnlyTheTemplatesHaveMessages(): void

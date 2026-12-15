@@ -32,6 +32,13 @@ final class IterableComponentProviderTest extends TestCase
         self::assertSame([AlertComponent::class, GreetingComponent::class], $provider->getComponents());
     }
 
+    public function testARepeatedClassInTheMiddleLeavesAListWithoutGaps(): void
+    {
+        $provider = new IterableComponentProvider([AlertComponent::class, new AlertComponent(), GreetingComponent::class]);
+
+        self::assertSame([AlertComponent::class, GreetingComponent::class], $provider->getComponents());
+    }
+
     public function testAnEmptyCollectionHasNoComponents(): void
     {
         self::assertSame([], (new IterableComponentProvider([]))->getComponents());

@@ -130,6 +130,82 @@ final class TemplateSourceTest extends TestCase
         );
     }
 
+    /**
+     * @param list<int> $lines
+     * @return array<int, int>
+     */
+    private function lines(TemplateSource $template, array $lines): array
+    {
+        return array_combine($lines, array_map($template->line(...), $lines));
+    }
+
+    public function testTheLinesAreTheSameWhateverTheEndOfLineOfTheFile(): void
+    {
+        $lines = ['<p>one</p>', '<twig:test-alert', '    content="A"', '/>', '<p>two</p>'];
+
+        foreach (["\n", "\r\n", "\r"] as $end) {
+            $template = TemplateSource::load($this->environment(implode($end, $lines)), 't.html.twig');
+
+            $this->assertSame([1 => 1, 2 => 2, 3 => 5], $this->lines($template, [1, 2, 3]), json_encode($end) ?: '');
+            $this->assertSame('<p>two</p>', $template->text(3));
+        }
+    }
+
+    public function testARepeatedLineIsMatchedWithTheOneAfterTheTag(): void
+    {
+        $template = TemplateSource::load($this->environment(
+            "<p>same</p>\n"                     // 1
+            . "<twig:test-alert\n"              // 2
+            . "    content=\"A\"\n"              // 3
+            . "/>\n"                             // 4
+            . "<p>same</p>\n"                   // 5
+            . "<p>other</p>\n"                  // 6
+            . "<p>same</p>"                     // 7
+        ), 't.html.twig');
+
+        $this->assertSame([1 => 1, 2 => 2, 3 => 5, 4 => 6, 5 => 7], $this->lines($template, [1, 2, 3, 4, 5]));
+    }
+
+    public function testALineOfAComponentThatIsAlsoInTheRestOfTheFileIsNotTakenForIt(): void
+    {
+        $template = TemplateSource::load($this->environment(
+            "<img\n"                             // 1
+            . "    content=\"A\"\n"              // 2
+            . "/>\n"                             // 3
+            . "<twig:test-alert\n"              // 4
+            . "    content=\"A\"\n"              // 5
+            . "/>\n"                             // 6
+            . "<img\n"                           // 7
+            . "    content=\"A\"\n"              // 8
+            . "/>\n"                             // 9
+            . "<p>end</p>"                      // 10
+        ), 't.html.twig');
+
+        $this->assertSame(
+            [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 7, 6 => 8, 7 => 9, 8 => 10],
+            $this->lines($template, [1, 2, 3, 4, 5, 6, 7, 8])
+        );
+    }
+
+    public function testATagAtTheStartAndAtTheEndOfTheFile(): void
+    {
+        $template = TemplateSource::load($this->environment(
+            "<twig:test-alert\n"                // 1
+            . "    content=\"A\"\n"              // 2
+            . "/>\n"                             // 3
+            . "  <p>middle</p>  \n"             // 4
+            . "<twig:test-alert\n"              // 5
+            . "    content=\"B\"\n"              // 6
+            . "/>"                              // 7
+        ), 't.html.twig');
+
+        $this->assertSame([1 => 1, 2 => 4, 3 => 5], $this->lines($template, [1, 2, 3]));
+        $this->assertSame('<p>middle</p>', $template->text(2));
+        // A line that Twig does not have is itself.
+        $this->assertSame(9, $template->line(9));
+        $this->assertSame('', $template->text(9));
+    }
+
     public function testTheTextOfALineIsTheOneThatTwigParsed(): void
     {
         $template = TemplateSource::load($this->environment(

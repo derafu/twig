@@ -47,4 +47,14 @@ final class ComponentProvidersTest extends TestCase
     {
         $this->assertSame([], (new ChainComponentProvider())->getComponents());
     }
+
+    public function testEveryComponentOfEveryProviderIsKept(): void
+    {
+        $provider = new ChainComponentProvider(
+            new ArrayComponentProvider([AlertComponent::class, stdClass::class]),
+            new ArrayComponentProvider([self::class, AlertComponent::class]),
+        );
+
+        $this->assertSame([AlertComponent::class, stdClass::class, self::class], array_values($provider->getComponents()));
+    }
 }

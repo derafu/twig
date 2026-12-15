@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Derafu\TestsTwig\Provider;
 
+use Derafu\TestsTwig\Fixture\ListTemplatePathProvider;
 use Derafu\Twig\Contract\TemplatePathProviderInterface;
 use Derafu\Twig\Provider\ChainTemplatePathProvider;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -34,6 +35,16 @@ final class ChainTemplatePathProviderTest extends TestCase
                 return ['/core', '/shared'];
             }
         };
+        self::assertSame(['/site', '/shared', '/core'], (new ChainTemplatePathProvider([$first, $second]))->getPaths());
+    }
+
+    public function testARepeatedPathInTheMiddleLeavesAListWithoutGaps(): void
+    {
+        $first = new ListTemplatePathProvider();
+        $first->paths = ['/site', '/shared'];
+        $second = new ListTemplatePathProvider();
+        $second->paths = ['/shared', '/core'];
+
         self::assertSame(['/site', '/shared', '/core'], (new ChainTemplatePathProvider([$first, $second]))->getPaths());
     }
 

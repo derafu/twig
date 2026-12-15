@@ -59,10 +59,17 @@ class SetTemplateCodeMiddleware implements MiddlewareInterface
                     'parameter' => 'kernel.project_dir',
                 ]);
             }
-            $file = $projectDir . '/templates/pages' . $path . '.html.twig';
-            $code = file_get_contents($file);
+            // Only a file that exists inside the directory of the components:
+            // a path with `..` or of a page that does not exist goes on without
+            // the source.
+            $base = realpath($projectDir . '/templates/pages/components');
+            $file = realpath($projectDir . '/templates/pages' . $path . '.html.twig');
+            if ($base === false || $file === false || !str_starts_with($file, $base . DIRECTORY_SEPARATOR)) {
+                return $handler->handle($request);
+            }
+
             $code = '{# derafu_twig:templates/pages' . $path . '.html.twig #}'
-                . "\n\n" . $code
+                . "\n\n" . file_get_contents($file)
             ;
 
             return $handler->handle(

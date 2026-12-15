@@ -12,7 +12,6 @@ declare(strict_types=1);
 
 namespace Derafu\TestsTwig\Extension;
 
-use Derafu\Routing\Contract\RouterInterface;
 use Derafu\Routing\Router;
 use Derafu\Routing\ValueObject\RequestContext;
 use Derafu\Translation\Contract\TranslatableInterface;
@@ -33,8 +32,8 @@ final class RoutingExtensionTest extends TestCase
 {
     public function testAnActivePathWithoutContextIsATranslatableError(): void
     {
-        $router = $this->createStub(RouterInterface::class);
-        $router->method('getContext')->willReturn(null);
+        // A router that has no context yet.
+        $router = new Router();
 
         $exception = null;
         try {
@@ -57,6 +56,15 @@ final class RoutingExtensionTest extends TestCase
         $router->setContext(new RequestContext(baseUrl: $baseUrl, host: 'example.com', scheme: 'https', pathInfo: $pathInfo));
 
         return new RoutingExtension($router);
+    }
+
+    public function testARouteWithATrailingSlashIsActiveOnItsPath(): void
+    {
+        $router = new Router();
+        $router->addRoute('guide', '/guide/', 'handler');
+        $router->setContext(new RequestContext(host: 'example.com', scheme: 'https', pathInfo: '/guide'));
+
+        $this->assertTrue((new RoutingExtension($router))->isActivePath('guide'));
     }
 
     public function testItProvidesTheFunctionsOfTheTemplates(): void

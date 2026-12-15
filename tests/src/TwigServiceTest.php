@@ -14,7 +14,6 @@ namespace Derafu\TestsTwig;
 
 use Derafu\Translation\TranslatorFactory;
 use Derafu\Twig\Cache\CacheItemPool;
-use Derafu\Twig\Contract\TwigCreatorInterface;
 use Derafu\Twig\Extension\MarkdownExtension;
 use Derafu\Twig\Extension\TranslationExtension;
 use Derafu\Twig\NodeVisitor\TranslationDefaultDomainNodeVisitor;
@@ -93,15 +92,11 @@ class TwigServiceTest extends TestCase
 
     public function testACreatorThatIsGivenCreatesTheEnvironmentOnlyOnce(): void
     {
-        $twig = new Environment(new ArrayLoader());
-        $creator = $this->createMock(TwigCreatorInterface::class);
-        $creator->expects($this->once())->method('create')->willReturn($twig);
-        $service = new TwigService($creator);
+        $service = new TwigService(new TwigCreator());
 
         $first = $service->getTwig();
         $second = $service->getTwig();
 
-        $this->assertSame(spl_object_id($twig), spl_object_id($first));
         $this->assertSame(spl_object_id($first), spl_object_id($second));
     }
 

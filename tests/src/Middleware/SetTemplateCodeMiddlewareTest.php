@@ -15,12 +15,13 @@ namespace Derafu\TestsTwig\Middleware;
 use Derafu\Translation\Contract\TranslatableInterface;
 use Derafu\Twig\Exception\TwigException;
 use Derafu\Twig\Middleware\SetTemplateCodeMiddleware;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Message\UriInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Throwable;
@@ -31,88 +32,77 @@ use Throwable;
 #[CoversClass(SetTemplateCodeMiddleware::class)]
 final class SetTemplateCodeMiddlewareTest extends TestCase
 {
+    private string $root;
+
     private string $projectDir;
 
     protected function setUp(): void
     {
-        $this->projectDir = sys_get_temp_dir() . '/derafu-twig-middleware-' . bin2hex(random_bytes(4));
+        $this->root = sys_get_temp_dir() . '/derafu-twig-middleware-' . bin2hex(random_bytes(4));
+        $this->projectDir = $this->root . '/project';
         mkdir($this->projectDir . '/templates/pages/components', 0777, true);
+        mkdir($this->root . '/outside');
         file_put_contents($this->projectDir . '/templates/pages/components/button.html.twig', '<button />');
+        file_put_contents($this->projectDir . '/templates/pages/about.html.twig', '<p>About</p>');
+        file_put_contents($this->root . '/outside/private.html.twig', 'PRIVATE');
+        mkdir($this->projectDir . '/templates/pages/components-private');
+        file_put_contents($this->projectDir . '/templates/pages/components-private/secret.html.twig', 'SECRET');
     }
 
     protected function tearDown(): void
     {
-        unlink($this->projectDir . '/templates/pages/components/button.html.twig');
-        rmdir($this->projectDir . '/templates/pages/components');
-        rmdir($this->projectDir . '/templates/pages');
-        rmdir($this->projectDir . '/templates');
-        rmdir($this->projectDir);
+        foreach ([
+            '/project/templates/pages/components/button.html.twig',
+            '/project/templates/pages/about.html.twig',
+            '/outside/private.html.twig',
+            '/project/templates/pages/components-private/secret.html.twig',
+        ] as $file) {
+            unlink($this->root . $file);
+        }
+        foreach (['/project/templates/pages/components', '/project/templates/pages/components-private', '/project/templates/pages', '/project/templates', '/project', '/outside', ''] as $directory) {
+            rmdir($this->root . $directory);
+        }
     }
 
-    private function uri(string $path): UriInterface
+    private function process(string $path, mixed $projectDir = null): string
     {
-        $uri = $this->createStub(UriInterface::class);
-        $uri->method('getPath')->willReturn($path);
+        $middleware = new SetTemplateCodeMiddleware(new ParameterBag(['kernel.project_dir' => $projectDir ?? $this->projectDir]));
+        $request = (new Psr17Factory())->createServerRequest('GET', 'http://localhost' . $path);
 
-        return $uri;
-    }
-
-    private function request(string $path): ServerRequestInterface
-    {
-        $request = $this->createStub(ServerRequestInterface::class);
-        $request->method('getUri')->willReturn($this->uri($path));
-
-        return $request;
-    }
-
-    private function requestMock(string $path): ServerRequestInterface&MockObject
-    {
-        $request = $this->createMock(ServerRequestInterface::class);
-        $request->method('getUri')->willReturn($this->uri($path));
-
-        return $request;
-    }
-
-    public function testARequestOfOtherPageGoesOnWithoutChanges(): void
-    {
-        $request = $this->requestMock('/about');
-        $request->expects($this->never())->method('withAttribute');
-        $response = $this->createStub(ResponseInterface::class);
-        $handler = $this->createMock(RequestHandlerInterface::class);
-        $handler->expects($this->once())->method('handle')->with($this->identicalTo($request))->willReturn($response);
-
-        $middleware = new SetTemplateCodeMiddleware(new ParameterBag(['kernel.project_dir' => $this->projectDir]));
-
-        $this->assertSame($response, $middleware->process($request, $handler));
+        return (string) $middleware->process($request, new TemplateSourceHandler())->getBody();
     }
 
     public function testTheSourceOfTheTemplateOfAComponentPageGoesInTheRequest(): void
     {
-        $modified = $this->createStub(ServerRequestInterface::class);
-        $request = $this->requestMock('/components/button');
-        $request->expects($this->once())
-            ->method('withAttribute')
-            ->with(
-                SetTemplateCodeMiddleware::TEMPLATE_ATTRIBUTE,
-                "{# derafu_twig:templates/pages/components/button.html.twig #}\n\n<button />"
-            )
-            ->willReturn($modified);
-        $response = $this->createStub(ResponseInterface::class);
-        $handler = $this->createMock(RequestHandlerInterface::class);
-        $handler->expects($this->once())->method('handle')->with($this->identicalTo($modified))->willReturn($response);
+        $this->assertSame(
+            "{# derafu_twig:templates/pages/components/button.html.twig #}\n\n<button />",
+            $this->process('/components/button')
+        );
+    }
 
-        $middleware = new SetTemplateCodeMiddleware(new ParameterBag(['kernel.project_dir' => $this->projectDir]));
+    /** @return array<string, array{string}> */
+    public static function pathsWithoutASource(): array
+    {
+        return [
+            'a page that is not of a component' => ['/about'],
+            'a component that does not exist' => ['/components/missing'],
+            'a page out of the components' => ['/components/../about'],
+            'a file out of the project' => ['/components/../../../../outside/private'],
+            'a directory whose name starts like the one of the components' => ['/components/../components-private/secret'],
+        ];
+    }
 
-        $this->assertSame($response, $middleware->process($request, $handler));
+    #[DataProvider('pathsWithoutASource')]
+    public function testARequestThatIsNotOfAComponentThatExistsGoesOnWithoutTheSource(string $path): void
+    {
+        $this->assertSame(TemplateSourceHandler::NONE, $this->process($path));
     }
 
     public function testAProjectDirectoryThatIsNotAStringIsATranslatableError(): void
     {
-        $middleware = new SetTemplateCodeMiddleware(new ParameterBag(['kernel.project_dir' => ['not', 'a', 'string']]));
-
         $exception = null;
         try {
-            $middleware->process($this->request('/components/button'), $this->createStub(RequestHandlerInterface::class));
+            $this->process('/components/button', ['not', 'a', 'string']);
         } catch (Throwable $e) {
             $exception = $e;
         }
@@ -120,5 +110,18 @@ final class SetTemplateCodeMiddlewareTest extends TestCase
         $this->assertInstanceOf(TwigException::class, $exception);
         $this->assertInstanceOf(TranslatableInterface::class, $exception);
         $this->assertSame('The parameter kernel.project_dir must be a string.', $exception->getMessage());
+    }
+}
+
+/** Handler that answers with the source of the template that the request has. */
+final class TemplateSourceHandler implements RequestHandlerInterface
+{
+    public const string NONE = '(no source)';
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $source = $request->getAttribute(SetTemplateCodeMiddleware::TEMPLATE_ATTRIBUTE);
+
+        return new Response(200, [], is_string($source) ? $source : self::NONE);
     }
 }

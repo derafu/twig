@@ -289,6 +289,80 @@ final class TemplateTextScannerTest extends TestCase
         $this->assertSame(['A', 'B', 'C'], array_map(fn (TemplateText $t) => $t->text, $texts));
     }
 
+    public function testATextThatEndsTheTemplateWithoutATagIsFound(): void
+    {
+        $this->assertSame([['One', 'text'], ['last words', 'text']], $this->texts('<p>One</p> last words'));
+    }
+
+    public function testTheTextAroundACommentAndADoctypeIsExact(): void
+    {
+        $this->assertSame(
+            [['before', 'text'], ['after intro', 'text'], ['body', 'text']],
+            $this->texts('before<!-- hidden -->after intro<!DOCTYPE html>body')
+        );
+    }
+
+    public function testALessThanSignBeforeATagDoesNotHideTheTag(): void
+    {
+        $this->assertSame([['Hello', 'text']], $this->texts('<<p>Hello</p>'));
+    }
+
+    public function testTheLineOfAnAttributeIsTheLineOfItsValue(): void
+    {
+        $texts = $this->scan("<img\n    src=\"x.png\"\n    alt=\"Picture\"\n/>");
+
+        $this->assertSame('Picture', $texts[0]->text);
+        $this->assertSame(3, $texts[0]->line);
+    }
+
+    public function testTheLineOfAnAttributeOfATagWithALongNameIsTheLineOfItsValue(): void
+    {
+        $texts = $this->scan("<my-picture-element\nalt=\"Picture\"\n/>");
+
+        $this->assertSame([['Picture', 2]], array_map(fn (TemplateText $t) => [$t->text, $t->line], $texts));
+    }
+
+    public function testAWordSplitByACommentOfTwigIsOneWord(): void
+    {
+        $this->assertSame([['Hello', 'text']], $this->texts('Hel{# a note #}lo'));
+    }
+
+    public function testAScriptInCapitalsIsNotRead(): void
+    {
+        $this->assertSame([['After', 'text']], $this->texts('<SCRIPT>var text = "Inside";</SCRIPT>After'));
+    }
+
+    public function testAScriptEndsOnlyWithItsOwnClosingTag(): void
+    {
+        $this->assertSame([['After', 'text']], $this->texts('<script>document.write("</b>Inside");</script>After'));
+    }
+
+    public function testAttributesWithSingleAndDoubleQuotes(): void
+    {
+        $this->assertSame(
+            [['Single', 'alt'], ['Double', 'title']],
+            $this->texts("<img alt='Single' title=\"Double\">")
+        );
+    }
+
+    public function testQuotesAndApostrophesAreDecoded(): void
+    {
+        $this->assertSame([['It\'s "here"', 'text']], $this->texts('<p>It&apos;s &quot;here&quot;</p>'));
+    }
+
+    public function testWhatATemplatePrintsSeparatesTheWordsAroundIt(): void
+    {
+        $this->assertSame([['Hello world', 'text']], $this->texts('Hello{{ name }}world'));
+        $this->assertSame([['Yes no', 'text']], $this->texts('Yes{% if a %}{% endif %}no'));
+    }
+
+    public function testTheTextOfABlockWrittenFirstIsFirst(): void
+    {
+        $texts = $this->scan("{% block a %}<p>First</p>{% endblock %}\n<p>Second</p>");
+
+        $this->assertSame([['First', 1], ['Second', 2]], array_map(fn (TemplateText $t) => [$t->text, $t->line], $texts));
+    }
+
     public function testTheAttributesThatAreReadCanBeChosen(): void
     {
         $twig = new Environment(new ArrayLoader(['t.twig' => '<i data-x="Some words" alt="Hidden"></i>']));
@@ -358,6 +432,8 @@ final class TemplateTextScannerTest extends TestCase
             'xml' => ['feed.xml.twig', false],
             'text' => ['mail.txt.twig', false],
             'a name with dots and markdown' => ['my.page.md.twig', false],
+            'markdown in capitals' => ['page.MD.twig', false],
+            'the last format is the one of the template' => ['notes.md.twig.html.twig', true],
         ];
     }
 

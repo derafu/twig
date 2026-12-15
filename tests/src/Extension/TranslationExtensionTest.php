@@ -255,6 +255,92 @@ class TranslationExtensionTest extends TestCase
         $this->assertSame('Hola Juan!', $html);
     }
 
+    public function testTransTagTakesADefaultDomainThatIsNotTheFirstOne(): void
+    {
+        $html = $this->render(
+            "{% trans_default_domain 'other+intl-icu' %}{% trans with {'name': who} %}Bye {name}!{% endtrans %}",
+            ['who' => 'Juan'],
+            new TranslationExtension($this->createTranslator())
+        );
+
+        $this->assertSame('Chau Juan!', $html);
+    }
+
+    public function testADynamicDefaultDomainIsUsedByTheFilterWithAndWithoutArguments(): void
+    {
+        $html = $this->render(
+            "{% trans_default_domain domain %}{{ 'Bye {name}!'|trans({'name': who}) }}|{{ 'Bye {name}!'|trans }}",
+            ['who' => 'Juan', 'domain' => 'other+intl-icu'],
+            new TranslationExtension($this->createTranslator())
+        );
+
+        $this->assertSame('Chau Juan!|Chau {name}!', $html);
+    }
+
+    public function testABlockInheritsTheDefaultDomainAndKeepsItsOwnToItself(): void
+    {
+        $extension = new TranslationExtension($this->createTranslator());
+        $bye = "{{ 'Bye {name}!'|trans({'name': 'Ana'}) }}";
+
+        $this->assertSame(
+            'Chau Ana!',
+            $this->render("{% trans_default_domain 'other+intl-icu' %}{% block a %}$bye{% endblock %}", [], $extension)
+        );
+        $this->assertSame(
+            'Chau Ana!|Bye Ana!',
+            $this->render("{% block a %}{% trans_default_domain 'other+intl-icu' %}$bye{% endblock %}|$bye", [], $extension)
+        );
+    }
+
+    public function testAnIncludedTemplateDoesNotChangeTheDynamicDefaultDomainOfTheOneThatIncludesIt(): void
+    {
+        $twig = new Environment(new TwigArrayLoader([
+            'page.html.twig' => "{% trans_default_domain pageDomain %}{% include 'part.html.twig' %}|{{ 'Bye {name}!'|trans({'name': 'Ana'}) }}",
+            'part.html.twig' => "{% trans_default_domain partDomain %}{{ 'Bye {name}!'|trans({'name': 'Ana'}) }}",
+        ]));
+        $twig->addExtension(new TranslationExtension($this->createTranslator()));
+
+        $this->assertSame(
+            'Bye Ana!|Chau Ana!',
+            $twig->render('page.html.twig', ['pageDomain' => 'other+intl-icu', 'partDomain' => 'messages+intl-icu'])
+        );
+    }
+
+    public function testTheDefaultDomainOfABlockDoesNotReachTheNextBlock(): void
+    {
+        $bye = "{{ 'Bye {name}!'|trans({'name': 'Ana'}) }}";
+
+        $this->assertSame('Chau Ana!|Bye Ana!', $this->render(
+            "{% block a %}{% trans_default_domain 'other+intl-icu' %}$bye{% endblock %}|{% block b %}$bye{% endblock %}",
+            [],
+            new TranslationExtension($this->createTranslator())
+        ));
+    }
+
+    public function testTheLocaleAndTheDomainThatAreGivenTakePrecedenceOverTheOnesOfTheExtension(): void
+    {
+        $extension = new TranslationExtension($this->createTranslator(), 'messages+intl-icu', 'es');
+
+        $this->assertSame('Bonjour Ana!', $extension->trans('Hello {name}!', ['name' => 'Ana'], null, 'fr'));
+        $this->assertSame('Chau Ana!', $extension->trans('Bye {name}!', ['name' => 'Ana'], 'other+intl-icu'));
+        $this->assertSame('Bonjour Ana!', $extension->trans(new TranslatableMessage('Hello {name}!', ['name' => 'Ana'], 'messages+intl-icu'), [], null, 'fr'));
+        $translatable = $extension->createTranslatable('Hello {name}!', [], 'other+intl-icu', 'fr');
+        $this->assertSame(['other+intl-icu', 'fr'], [$translatable->getDomain(), $translatable->getDefaultLocale()]);
+    }
+
+    public function testAnErrorInsideTheTransTagIsReportedOnItsLine(): void
+    {
+        $twig = new Environment(new TwigArrayLoader(['t.html.twig' => "a\nb\n{% trans with {'name': missing.name} %}Hi{% endtrans %}"]), ['strict_variables' => true]);
+        $twig->addExtension(new TranslationExtension($this->createTranslator()));
+
+        try {
+            $twig->render('t.html.twig');
+            $this->fail('A variable that does not exist must fail.');
+        } catch (RuntimeError $error) {
+            $this->assertSame(3, $error->getTemplateLine());
+        }
+    }
+
     public function testTransTagWithLocale(): void
     {
         $extension = new TranslationExtension($this->createTranslator());
@@ -277,7 +363,11 @@ class TranslationExtensionTest extends TestCase
         $twig->addExtension($extension);
 
         $this->expectException(SyntaxError::class);
-        $this->expectExceptionMessage('must be plain text');
+        $this->expectExceptionMessage(
+            'The message inside a "trans" tag must be plain text: interpolating a Twig expression would make the '
+            . 'translation id vary at runtime and never match an entry in the translation catalogue. Pass values '
+            . 'through "with" instead, e.g. {% trans with {\'name\': user.name} %}Hello {name}!{% endtrans %} in "bad.html.twig" at line 1.'
+        );
 
         $twig->render('bad.html.twig', ['who' => 'Juan']);
     }

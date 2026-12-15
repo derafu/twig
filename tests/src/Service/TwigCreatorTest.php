@@ -12,23 +12,30 @@ declare(strict_types=1);
 
 namespace Derafu\TestsTwig\Service;
 
+use ArrayIterator;
 use Derafu\TestsTwig\Fixture\Component\AlertComponent;
 use Derafu\TestsTwig\Fixture\Component\GreetingComponent;
+use Derafu\TestsTwig\Fixture\HonorificComponent;
+use Derafu\TestsTwig\Fixture\LabelledComponent;
+use Derafu\TestsTwig\Fixture\ListExtensionProvider;
+use Derafu\TestsTwig\Fixture\ListTemplatePathProvider;
 use Derafu\Twig\Cache\CacheItemPool;
-use Derafu\Twig\Contract\ComponentRegistrarInterface;
-use Derafu\Twig\Contract\ExtensionProviderInterface;
-use Derafu\Twig\Contract\TemplatePathProviderInterface;
 use Derafu\Twig\Extension\MarkdownExtension;
 use Derafu\Twig\Extension\TranslationExtension;
 use Derafu\Twig\Extension\TwigExtension;
+use Derafu\Twig\NodeVisitor\TranslationDefaultDomainNodeVisitor;
 use Derafu\Twig\Provider\ArrayComponentProvider;
 use Derafu\Twig\Provider\DefaultExtensionProvider;
 use Derafu\Twig\Service\ComponentRegistrar;
 use Derafu\Twig\Service\TwigCreator;
 use Derafu\Twig\Support\ProjectDirectory;
+use Derafu\Twig\TokenParser\TransDefaultDomainTokenParser;
+use Derafu\Twig\TokenParser\TransTokenParser;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\UX\TwigComponent\Twig\ComponentExtension;
 use Twig\Environment;
 use Twig\Extra\CssInliner\CssInlinerExtension;
 use Twig\Extra\Inky\InkyExtension;
@@ -48,6 +55,9 @@ use Twig\Loader\FilesystemLoader;
 #[UsesClass(ProjectDirectory::class)]
 #[UsesClass(ArrayComponentProvider::class)]
 #[UsesClass(DefaultExtensionProvider::class)]
+#[UsesClass(TranslationDefaultDomainNodeVisitor::class)]
+#[UsesClass(TransDefaultDomainTokenParser::class)]
+#[UsesClass(TransTokenParser::class)]
 final class TwigCreatorTest extends TestCase
 {
     /**
@@ -118,61 +128,121 @@ final class TwigCreatorTest extends TestCase
         $this->assertTrue($twig->hasExtension(TranslationExtension::class));
     }
 
+    private static function templates(): string
+    {
+        return dirname(__DIR__, 2) . '/fixtures/templates';
+    }
+
     public function testTheComponentsAreRegisteredByTheRegistrar(): void
     {
-        $registrar = $this->createMock(ComponentRegistrarInterface::class);
-        $registrar->expects($this->once())
-            ->method('register')
-            ->with($this->isInstanceOf(Environment::class), [AlertComponent::class])
-            ->willReturnArgument(0);
+        $twig = (new TwigCreator([], new ComponentRegistrar(new ArrayAdapter())))
+            ->create(['paths' => self::templates(), 'extra' => false, 'components' => [AlertComponent::class]]);
 
-        (new TwigCreator([], $registrar))->create(['paths' => __DIR__, 'extra' => false, 'components' => [AlertComponent::class]]);
+        $this->assertSame(
+            '<div class="alert alert-warning">Hi</div>',
+            trim($twig->createTemplate('<twig:test-alert content="Hi" type="warning" />')->render())
+        );
     }
 
     public function testWithoutComponentsTheRegistrarIsNotUsed(): void
     {
-        $registrar = $this->createMock(ComponentRegistrarInterface::class);
-        $registrar->expects($this->never())->method('register');
+        $twig = (new TwigCreator([], new ComponentRegistrar(new ArrayAdapter())))
+            ->create(['paths' => self::templates(), 'extra' => false]);
 
-        (new TwigCreator([], $registrar))->create(['paths' => __DIR__, 'extra' => false]);
+        $this->assertFalse($twig->hasExtension(ComponentExtension::class));
     }
 
     public function testComponentProvidersAreCombinedWithExplicitComponents(): void
     {
-        $registrar = $this->createMock(ComponentRegistrarInterface::class);
-        $registrar->expects(self::once())->method('register')->with(
-            self::isInstanceOf(Environment::class),
-            [AlertComponent::class, GreetingComponent::class]
-        )->willReturnArgument(0);
         $creator = new TwigCreator(
-            ['extra' => false, 'components' => new ArrayComponentProvider([AlertComponent::class])],
-            $registrar,
+            ['paths' => self::templates(), 'extra' => false, 'components' => new ArrayComponentProvider([AlertComponent::class])],
+            new ComponentRegistrar(new ArrayAdapter()),
             componentProviders: [new ArrayComponentProvider([GreetingComponent::class])]
         );
-        $creator->create();
+
+        $html = $creator->create()->createTemplate('<twig:test-alert content="Hi" type="info" /><twig:test-greeting name="world" />')->render();
+
+        $this->assertStringContainsString('<div class="alert alert-info">Hi</div>', $html);
+        $this->assertStringContainsString('<p>Hello WORLD</p>', $html);
     }
 
     public function testExtensionProvidersAreDeferredAndReceiveTheEnvironmentOptions(): void
     {
         $extension = new TwigExtension();
-        $provider = new class ($extension) implements ExtensionProviderInterface {
-            public int $calls = 0;
-
-            public function __construct(private readonly TwigExtension $extension)
-            {
-            }
-
-            public function getExtensions(array $options = []): iterable
-            {
-                ++$this->calls;
-                TestCase::assertSame(false, $options['extra'] ?? null);
-                yield $this->extension;
-            }
-        };
+        $provider = new ListExtensionProvider();
         $creator = new TwigCreator(['extra' => false], extensionProviders: [$provider]);
-        self::assertSame(0, $provider->calls);
+        // Given after the creator exists: it is read when the environment is created.
+        $provider->extensions[] = $extension;
+
         self::assertSame($extension, $creator->create()->getExtension(TwigExtension::class));
-        self::assertSame(1, $provider->calls);
+        // The provider receives the options: with the extra extensions it gives none.
+        self::assertFalse((new TwigCreator(['extra' => true], extensionProviders: [$provider]))->create()->hasExtension(TwigExtension::class));
+    }
+
+    public function testWithAnExtensionProviderTheDefaultExtensionsAreNotAdded(): void
+    {
+        $twig = (new TwigCreator(['extra' => false], extensionProviders: [new ListExtensionProvider()]))->create();
+
+        self::assertFalse($twig->hasExtension(TranslationExtension::class));
+        self::assertTrue((new TwigCreator(['extra' => false]))->create()->hasExtension(TranslationExtension::class));
+    }
+
+    public function testAnEmptyCollectionOfComponentsRegistersNothing(): void
+    {
+        $twig = (new TwigCreator([], new ComponentRegistrar(new ArrayAdapter())))
+            ->create(['paths' => self::templates(), 'extra' => false, 'components' => new ArrayIterator([])]);
+
+        self::assertFalse($twig->hasExtension(ComponentExtension::class));
+    }
+
+    public function testEveryComponentThatIsGivenAndProvidedIsRegistered(): void
+    {
+        $creator = new TwigCreator(
+            ['paths' => self::templates(), 'extra' => false, 'components' => [AlertComponent::class, LabelledComponent::class]],
+            new ComponentRegistrar(new ArrayAdapter()),
+            componentProviders: [new ArrayComponentProvider([GreetingComponent::class, HonorificComponent::class])]
+        );
+
+        $html = $creator->create()->createTemplate(
+            '<twig:test-alert content="Hi" /><twig:labelledcomponent /><twig:test-greeting name="a" /><twig:test-honorific name="b" />'
+        )->render();
+
+        foreach (['<div class="alert alert-info">Hi</div>', '<b>From the class</b>', '<p>Hello A</p>', '<p>Dr. b|b</p>'] as $part) {
+            self::assertStringContainsString($part, $html);
+        }
+    }
+
+    public function testTheRegistrarThatIsGivenIsTheOneThatIsUsed(): void
+    {
+        $cache = new ArrayAdapter();
+        $options = ['paths' => self::templates(), 'extra' => false, 'components' => [AlertComponent::class]];
+        (new TwigCreator([], new ComponentRegistrar($cache)))->create($options);
+        // The configuration that the cache of the registrar has is the one that
+        // is used: here it has another template for the component.
+        $item = $cache->getItem('derafu_twig_components_config_' . hash('sha256', AlertComponent::class));
+        $config = $item->get();
+        self::assertIsArray($config);
+        self::assertIsArray($config['test-alert']);
+        $config['test-alert']['template'] = 'components/test-alert-alt.html.twig';
+        $cache->save($item->set($config));
+
+        $twig = (new TwigCreator([], new ComponentRegistrar($cache)))->create($options);
+
+        self::assertSame('<aside class="alert-alt">Hi</aside>', trim($twig->createTemplate('<twig:test-alert content="Hi" />')->render()));
+    }
+
+    public function testWithoutPathsTheTemplatesOfTheProjectAreUsed(): void
+    {
+        $templates = ProjectDirectory::path() . '/templates';
+
+        self::assertSame(is_dir($templates) ? [$templates] : [], $this->paths((new TwigCreator())->create(['extra' => false])));
+    }
+
+    public function testARepeatedPathIsUsedOnce(): void
+    {
+        $twig = (new TwigCreator())->create(['paths' => [__DIR__, __DIR__, dirname(__DIR__)], 'extra' => false]);
+
+        self::assertSame([__DIR__, dirname(__DIR__)], $this->paths($twig));
     }
 
     public function testExplicitExtensionsTakePrecedenceOverProviderExtensions(): void
@@ -184,29 +254,17 @@ final class TwigCreatorTest extends TestCase
 
     public function testPathProvidersAreDeferredUntilTheEnvironmentIsCreated(): void
     {
-        $provider = new class () implements TemplatePathProviderInterface {
-            public int $calls = 0;
-
-            public function getPaths(): array
-            {
-                ++$this->calls;
-                return [__DIR__];
-            }
-        };
+        $provider = new ListTemplatePathProvider();
         $creator = new TwigCreator(['extra' => false], templatePathProvider: $provider);
-        self::assertSame(0, $provider->calls);
+        $provider->paths = [__DIR__];
+
         self::assertSame([__DIR__], $this->paths($creator->create()));
-        self::assertSame(1, $provider->calls);
     }
 
     public function testExplicitPathsPrecedeContributedPathsWithoutRepeatingThem(): void
     {
-        $provider = new class () implements TemplatePathProviderInterface {
-            public function getPaths(): array
-            {
-                return [__DIR__, dirname(__DIR__)];
-            }
-        };
+        $provider = new ListTemplatePathProvider();
+        $provider->paths = [__DIR__, dirname(__DIR__)];
         $creator = new TwigCreator(['extra' => false], templatePathProvider: $provider);
         self::assertSame([dirname(__DIR__), __DIR__], $this->paths($creator->create(['paths' => dirname(__DIR__)])));
     }

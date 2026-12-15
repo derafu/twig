@@ -245,6 +245,35 @@ final class TemplateMessageScannerTest extends TestCase
         $this->assertSame('t.twig: <b>{{ text|trans }}</b>', $reference->identity());
     }
 
+    public function testALiteralWithItsDomainDoesNotCarryTheCallThatHasIt(): void
+    {
+        $reference = $this->scan("{{ 'A'|trans(domain: 'messages') }}")[0];
+
+        $this->assertFalse($reference->isDynamic());
+        $this->assertNull($reference->function);
+        $this->assertNull($reference->expression);
+    }
+
+    public function testMessagesThatOnlyLookAlikeWhenTheirPartsAreJoinedAreDifferent(): void
+    {
+        $this->assertSame(
+            [['a', 'bc'], ['ab', 'c']],
+            $this->messages($this->scan("{{ 'a'|trans(domain: 'bc') }}{{ 'ab'|trans(domain: 'c') }}"))
+        );
+        $this->assertSame(
+            [['2 items', 'messages'], [' items', 'messages']],
+            $this->messages($this->scan("{{ '2 items'|trans }}" . str_repeat("\n", 11) . "{{ ' items'|trans }}"))
+        );
+    }
+
+    public function testTheMessagesOfABlockWrittenFirstAreFirst(): void
+    {
+        $references = $this->scan("{% block a %}{{ 'First'|trans }}{% endblock %}\n{{ 'Second'|trans }}");
+
+        $this->assertSame([[1, 'First'], [2, 'Second']], array_map(fn (MessageReference $r) => [$r->line, $r->id], $references));
+        $this->assertSame([0, 1], array_keys($references));
+    }
+
     public function testALiteralIsNotDynamic(): void
     {
         $this->assertFalse($this->scan("{{ 'A'|trans }}")[0]->isDynamic());
@@ -315,6 +344,7 @@ final class TemplateMessageScannerTest extends TestCase
     public function testItNeedsTheTranslationExtension(): void
     {
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The Twig environment has no translation extension: register the Derafu\\Twig\\Extension\\TranslationExtension.');
 
         (new TemplateMessageScanner(new Environment(new ArrayLoader(['t.twig' => 'text']))))->scanTemplate('t.twig');
     }
