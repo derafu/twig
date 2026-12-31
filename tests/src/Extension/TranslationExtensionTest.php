@@ -328,6 +328,28 @@ class TranslationExtensionTest extends TestCase
         $this->assertSame(['other+intl-icu', 'fr'], [$translatable->getDomain(), $translatable->getDefaultLocale()]);
     }
 
+    public function testTheLocaleOfTheExtensionIsUsedWhenTheCallDoesNotGiveOne(): void
+    {
+        $extension = new TranslationExtension($this->createTranslator(), 'messages+intl-icu', 'fr');
+
+        $this->assertSame('Bonjour Ana!', $extension->trans('Hello {name}!', ['name' => 'Ana']));
+        $this->assertSame('Bonjour Ana!', $extension->trans(new TranslatableMessage('Hello {name}!', ['name' => 'Ana'], 'messages+intl-icu')));
+    }
+
+    public function testATranslatableValueWithoutDomainDoesNotTakeTheDomainOfTheExtension(): void
+    {
+        $extension = new TranslationExtension($this->createTranslator(), 'other+intl-icu');
+
+        $this->assertSame('Guardar', $extension->trans(new TranslatableMessage('Save')));
+    }
+
+    public function testTheLocaleOfTheExtensionWinsOverTheOneThatATranslatableValueUsesToBeFormatted(): void
+    {
+        $extension = new TranslationExtension($this->createTranslator(), null, 'fr');
+
+        $this->assertSame('Bonjour Ana!', $extension->trans(new TranslatableMessage('Hello {name}!', ['name' => 'Ana'], 'messages+intl-icu', 'en')));
+    }
+
     public function testAnErrorInsideTheTransTagIsReportedOnItsLine(): void
     {
         $twig = new Environment(new TwigArrayLoader(['t.html.twig' => "a\nb\n{% trans with {'name': missing.name} %}Hi{% endtrans %}"]), ['strict_variables' => true]);

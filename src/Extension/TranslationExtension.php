@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Derafu\Twig\Extension;
 
 use Derafu\Translation\Contract\TranslatableInterface;
+use Derafu\Translation\MessageTranslator;
 use Derafu\Translation\TranslatableMessage;
 use Derafu\Twig\Exception\TwigException;
 use Derafu\Twig\NodeVisitor\TranslationDefaultDomainNodeVisitor;
@@ -20,7 +21,6 @@ use Derafu\Twig\TokenParser\TransDefaultDomainTokenParser;
 use Derafu\Twig\TokenParser\TransTokenParser;
 use Stringable;
 use Symfony\Contracts\Translation\TranslatorInterface;
-use Throwable;
 use Twig\Extension\AbstractExtension;
 use Twig\TwigFilter;
 use Twig\TwigFunction;
@@ -75,10 +75,10 @@ use Twig\TwigFunction;
  * `{count, plural, one {{n} item} other {{n} items}}` called as
  * `trans({'count': value, 'n': value})`.
  *
- * When no translator is configured, `trans` falls back to
- * `TranslatableMessage::__toString()`, which still applies ICU formatting.
- * This differs from `symfony/twig-bridge`, whose no-translator fallback uses
- * a plain `strtr()`-based identity translator that does not understand ICU.
+ * When no translator is configured, `trans` gives each message as it is
+ * written, with its parameters formatted by ICU (`MessageTranslator`). This
+ * differs from `symfony/twig-bridge`, whose no-translator fallback uses a plain
+ * `strtr()`-based identity translator that does not understand ICU.
  *
  * This extension never assumes a domain on its own: a message translated
  * through `trans`/`t()` without an explicit domain, and outside the scope of
@@ -90,6 +90,13 @@ use Twig\TwigFunction;
 final class TranslationExtension extends AbstractExtension
 {
     /**
+     * The translator of the messages, with this extension's default locale.
+     * The default domain is only for the texts: a translatable value keeps its
+     * own.
+     */
+    private readonly MessageTranslator $translator;
+
+    /**
      * Constructor.
      *
      * @param TranslatorInterface|null $translator The translator to use, or
@@ -100,10 +107,11 @@ final class TranslationExtension extends AbstractExtension
      * passed to `trans`/`t()`.
      */
     public function __construct(
-        private readonly ?TranslatorInterface $translator = null,
+        ?TranslatorInterface $translator = null,
         private readonly ?string $domain = null,
         private readonly ?string $locale = null,
     ) {
+        $this->translator = new MessageTranslator($translator, null, $locale);
     }
 
     /**
@@ -186,27 +194,10 @@ final class TranslationExtension extends AbstractExtension
                 );
             }
 
-            if ($this->translator === null) {
-                return $message instanceof Throwable
-                    ? $message->getMessage()
-                    : (string) $message;
-            }
-
             return $message->trans($this->translator, $locale ?? $this->locale);
         }
 
-        $translatable = $this->createTranslatable(
-            (string) $message,
-            $parameters,
-            $domain,
-            $locale
-        );
-
-        if ($this->translator === null) {
-            return (string) $translatable;
-        }
-
-        return $translatable->trans($this->translator, $locale ?? $this->locale);
+        return $this->translator->trans((string) $message, $parameters, $domain ?? $this->domain, $locale);
     }
 
     /**
